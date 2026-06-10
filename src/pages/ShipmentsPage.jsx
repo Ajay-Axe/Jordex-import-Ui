@@ -19,6 +19,7 @@ const FILTERS = [
     { key: "all", label: "All" },
     { key: "pending", label: "Pending" },
     { key: "scraped", label: "Scraped" },
+    { key: "update_queue", label: "Update Queue" },
     { key: "completed", label: "Completed" },
 ];
 
@@ -36,6 +37,7 @@ function StatusPill({ status }) {
     const map = {
         MATCH: { bg: "#ecfdf5", color: "#16a34a" },
         ADDED: { bg: "#eff4ff", color: "#2563eb" },
+        UPDATING: { bg: "#f3e8ff", color: "#9333ea" },
         UPDATED: { bg: "#fffbeb", color: "#d97706" },
         MISMATCH: { bg: "#fef2f2", color: "#dc2626" },
         MISSING: { bg: "#fdf4ff", color: "#9333ea" },
@@ -59,8 +61,8 @@ function StatusPill({ status }) {
 function FlatSection({ title, fields, tab, checkedMap, onCheck, onCheckAll, editVals, onEdit, editingSection, onToggleEdit }) {
     const [open, setOpen] = useState(true);
     const Icon = SECTION_ICONS[title] || FileText;
-    const mismatches = fields.filter((f) => f.status !== "MATCH").length;
-    const editableFields = fields.filter((f) => f.status !== "MATCH");
+    const mismatches = fields.filter((f) => f.status === "MISMATCH" || f.status === "ADDED").length;
+    const editableFields = fields.filter((f) => f.status === "MISMATCH" || f.status === "ADDED");
     const allChecked = editableFields.length > 0 && editableFields.every((f) => checkedMap[`${tab}::${f.field}`]);
     const isEditing = editingSection === tab;
 
@@ -115,7 +117,11 @@ function FlatSection({ title, fields, tab, checkedMap, onCheck, onCheckAll, edit
                                         {f.label || f.field.replace(/_/g, " ")}
                                     </td>
                                     <td style={{ padding: "6px 8px", fontFamily: "'DM Mono',monospace", fontSize: 10, color: "#374151", maxWidth: 200, wordBreak: "break-word" }}>
-                                        {f.jordex_value || "\u2014"}
+                                        {tab === "Parties" && f.jordex_value ? (
+                                            <span dangerouslySetInnerHTML={{ __html: f.jordex_value.replace(/\n/g, '<br>').replace(/\(from Address Book\)/g, '<br><span style="color:#94a3b8;font-style:italic;font-size:9px">(from Address Book)</span>') }} />
+                                        ) : (
+                                            f.jordex_value || "\u2014"
+                                        )}
                                     </td>
                                     <td style={{ padding: "6px 8px", fontFamily: "'DM Mono',monospace", fontSize: 10, maxWidth: 200, wordBreak: "break-word" }}>
                                         {showInput ? (
@@ -125,8 +131,12 @@ function FlatSection({ title, fields, tab, checkedMap, onCheck, onCheckAll, edit
                                                 onChange={(e) => onEdit(ck, e.target.value)}
                                             />
                                         ) : (
-                                            <span style={{ color: "#374151", fontWeight: isMismatch ? 600 : 400 }}>
-                                                {(currentEdit ?? f.document_value) || "\u2014"}
+                                            <span style={{ color: "#374151", fontWeight: 400 }}>
+                                                {tab === "Parties" && (currentEdit ?? f.document_value) ? (
+                                                    <span dangerouslySetInnerHTML={{ __html: (currentEdit ?? f.document_value).replace(/\n/g, '<br>').replace(/\(from Address Book\)/g, '<br><span style="color:#94a3b8;font-style:italic;font-size:9px">(from Address Book)</span>') }} />
+                                                ) : (
+                                                    (currentEdit ?? f.document_value) || "\u2014"
+                                                )}
                                             </span>
                                         )}
                                     </td>
@@ -144,11 +154,11 @@ function FlatSection({ title, fields, tab, checkedMap, onCheck, onCheckAll, edit
 /* ═══════════════════════════════════════════════════════════
    CONTAINER SECTION (Cargo, Routing)
    ═══════════════════════════════════════════════════════════ */
-function ContainerSection({ title, containers, tab, checkedMap, onCheck, onCheckAll, editVals, onEdit, editingSection, onToggleEdit, allowAddTransit, transitPorts, onAddTransit, onRemoveTransit, onEditTransit }) {
+function ContainerSection({ title, containers, tab, checkedMap, onCheck, onCheckAll, editVals, onEdit, editingSection, onToggleEdit, allowAddTransit, transitPorts, onAddTransit, onRemoveTransit, onEditTransit, onSaveTransit }) {
     const [open, setOpen] = useState(true);
     const Icon = SECTION_ICONS[title] || Package;
     const allFields = containers.flatMap((c) => c.fields || []);
-    const mismatches = allFields.filter((f) => f.status !== "MATCH").length;
+    const mismatches = allFields.filter((f) => f.status === "MISMATCH" || f.status === "ADDED").length;
     const isEditing = editingSection === tab;
 
     return (
@@ -168,6 +178,14 @@ function ContainerSection({ title, containers, tab, checkedMap, onCheck, onCheck
                 >
                     <Edit3 size={10} /> {isEditing ? "Done" : "Edit"}
                 </button>
+                {allowAddTransit && (
+                    <button
+                        onClick={(e) => { e.stopPropagation(); onAddTransit?.(); setOpen(true); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "2px 8px", borderRadius: 5, border: "1px solid #16a34a", background: "#ecfdf5", color: "#16a34a", fontSize: 10, fontWeight: 600, cursor: "pointer", marginLeft: 6 }}
+                    >
+                        <Plus size={10} /> Add Transit
+                    </button>
+                )}
                 {open ? <ChevronDown size={14} style={{ marginLeft: 4, color: "#94a3b8" }} /> : <ChevronRight size={14} style={{ marginLeft: 4, color: "#94a3b8" }} />}
             </div>
 
@@ -176,7 +194,7 @@ function ContainerSection({ title, containers, tab, checkedMap, onCheck, onCheck
                     <thead>
                         <tr style={{ background: "#fafbfd" }}>
                             <th style={{ padding: "6px 8px", width: 28, textAlign: "center" }}><input type="checkbox" onChange={(e) => {
-                                const allCks = containers.flatMap(c => (c.fields || []).filter(f => f.status !== "MATCH").map(f => ({ ...f, _ck: `${tab}::${c.container || c.container_no || "C"}::${f.field}` })));
+                                const allCks = containers.flatMap(c => (c.fields || []).filter(f => f.status === "MISMATCH" || f.status === "ADDED").map(f => ({ ...f, _ck: `${tab}::${c.container || c.container_no || "C"}::${f.field}` })));
                                 onCheckAll(tab, allCks, e.target.checked);
                             }} /></th>
                             <th style={{ padding: "6px 8px", textAlign: "left", fontSize: 10, color: "#94a3b8", textTransform: "uppercase" }}>Field</th>
@@ -221,7 +239,7 @@ function ContainerSection({ title, containers, tab, checkedMap, onCheck, onCheck
                                                         onChange={(e) => onEdit(ck, e.target.value)}
                                                     />
                                                 ) : (
-                                                    <span style={{ color: "#374151", fontWeight: isMismatch ? 600 : 400 }}>
+                                                    <span style={{ color: "#374151", fontWeight: 400 }}>
                                                         {(currentEdit ?? f.document_value) || "\u2014"}
                                                     </span>
                                                 )}
@@ -240,22 +258,25 @@ function ContainerSection({ title, containers, tab, checkedMap, onCheck, onCheck
                                     <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
                                         <Navigation2 size={12} style={{ color: "#16a34a" }} />
                                         <span style={{ fontSize: 11, fontWeight: 700, color: "#16a34a" }}>Transit Port {pi + 1}</span>
-                                        <button onClick={() => onRemoveTransit(pi)} style={{ marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "#dc2626", display: "flex", alignItems: "center" }}><X size={12} /></button>
+                                        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+                                            <button onClick={() => onSaveTransit?.(pi)} style={{ background: "#16a34a", color: "#fff", border: "none", borderRadius: 4, padding: "3px 8px", fontSize: 10, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}><Save size={10} /> Save</button>
+                                            <button onClick={() => onRemoveTransit(pi)} style={{ background: "none", border: "none", cursor: "pointer", color: "#dc2626", display: "flex", alignItems: "center" }}><X size={14} /></button>
+                                        </div>
                                     </div>
                                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8 }}>
+                                        <div>
+                                            <label style={{ fontSize: 9, fontWeight: 700, color: "#64748b", textTransform: "uppercase", display: "block", marginBottom: 2 }}>Arrival Date</label>
+                                            <input type="date" style={{ width: "100%", border: "1px solid #16a34a", borderRadius: 4, padding: "4px 6px", fontSize: 10, outline: "none" }}
+                                                value={tp.arrival_date || ""}
+                                                onChange={(e) => onEditTransit(pi, "arrival_date", e.target.value)}
+                                            />
+                                        </div>
                                         <div>
                                             <label style={{ fontSize: 9, fontWeight: 700, color: "#64748b", textTransform: "uppercase", display: "block", marginBottom: 2 }}>Harbour</label>
                                             <input style={{ width: "100%", border: "1px solid #16a34a", borderRadius: 4, padding: "4px 6px", fontSize: 10, fontFamily: "'DM Mono',monospace", outline: "none" }}
                                                 placeholder="Port name..."
                                                 value={tp.harbour || ""}
                                                 onChange={(e) => onEditTransit(pi, "harbour", e.target.value)}
-                                            />
-                                        </div>
-                                        <div>
-                                            <label style={{ fontSize: 9, fontWeight: 700, color: "#64748b", textTransform: "uppercase", display: "block", marginBottom: 2 }}>Arrival Date</label>
-                                            <input type="date" style={{ width: "100%", border: "1px solid #16a34a", borderRadius: 4, padding: "4px 6px", fontSize: 10, outline: "none" }}
-                                                value={tp.arrival_date || ""}
-                                                onChange={(e) => onEditTransit(pi, "arrival_date", e.target.value)}
                                             />
                                         </div>
                                         <div>
@@ -297,6 +318,30 @@ function ContainerSection({ title, containers, tab, checkedMap, onCheck, onCheck
    ═══════════════════════════════════════════════════════════ */
 function ComparisonView({ folder, comparison, onRefresh }) {
     const [checkedMap, setCheckedMap] = useState({});
+
+    useEffect(() => {
+        if (!comparison) { setCheckedMap({}); return; }
+        const initialChecked = {};
+        ["Parties", "Carrier", "Compliance"].forEach(tab => {
+            (comparison[tab] || []).forEach(f => {
+                if (f.status === "MISMATCH" || f.status === "ADDED") {
+                    initialChecked[`${tab}::${f.field}`] = true;
+                }
+            });
+        });
+        ["Cargo", "Routing"].forEach(tab => {
+            (comparison[tab] || []).forEach(c => {
+                const cn = c.container || c.container_no || "C";
+                (c.fields || []).forEach(f => {
+                    if (f.status === "MISMATCH" || f.status === "ADDED") {
+                        initialChecked[`${tab}::${cn}::${f.field}`] = true;
+                    }
+                });
+            });
+        });
+        setCheckedMap(initialChecked);
+    }, [comparison]);
+
     const [editVals, setEditVals] = useState({});
     const [editingSection, setEditingSection] = useState(null);
     const [transitPorts, setTransitPorts] = useState([]);
@@ -308,32 +353,34 @@ function ComparisonView({ folder, comparison, onRefresh }) {
     const handleEdit = (key, val) => setEditVals(prev => ({ ...prev, [key]: val }));
     const toggleEdit = async (tab) => {
         if (editingSection === tab) {
-            // Exiting edit mode → save any edited values for this section to Comparison_Result.json
-            const sectionEdits = {};
-            Object.entries(editVals).forEach(([ck, val]) => {
-                if (!ck.startsWith(tab + "::")) return;
+            // "Done" was clicked. Gather edits for this tab and save locally.
+            const fieldsToSave = {};
+            let hasEdits = false;
+            
+            Object.keys(editVals).forEach(ck => {
                 const parts = ck.split("::");
+                if (parts[0] !== tab) return;
+                
+                const val = editVals[ck];
                 if (tab === "Cargo" || tab === "Routing") {
                     const [, container, field] = parts;
-                    if (!sectionEdits[tab]) sectionEdits[tab] = {};
-                    if (!sectionEdits[tab][container]) sectionEdits[tab][container] = {};
-                    sectionEdits[tab][container][field] = val;
+                    if (!fieldsToSave[tab]) fieldsToSave[tab] = {};
+                    if (!fieldsToSave[tab][container]) fieldsToSave[tab][container] = {};
+                    fieldsToSave[tab][container][field] = val;
+                    hasEdits = true;
                 } else {
                     const [, field] = parts;
-                    if (!sectionEdits[tab]) sectionEdits[tab] = {};
-                    sectionEdits[tab][field] = val;
+                    if (!fieldsToSave[tab]) fieldsToSave[tab] = {};
+                    fieldsToSave[tab][field] = val;
+                    hasEdits = true;
                 }
             });
-            if (Object.keys(sectionEdits).length > 0) {
-                // local_only=true saves JSON + runs string comparison but does NOT trigger Jordex browser update
-                await POST(`/api/import/update/${folder}?local_only=true`, { fields: sectionEdits });
-                // Clear stale editVals for this section so refreshed data shows clean
-                setEditVals(prev => {
-                    const next = { ...prev };
-                    Object.keys(next).forEach(k => { if (k.startsWith(tab + "::")) delete next[k]; });
-                    return next;
-                });
-                onRefresh?.(); // reload comparison so status pills update (MATCH/UPDATED)
+
+            if (hasEdits) {
+                setUpdating(true);
+                await POST(`/api/import/update/${folder}?local_only=true`, { fields: fieldsToSave });
+                setUpdating(false);
+                onRefresh?.();
             }
             setEditingSection(null);
         } else {
@@ -384,12 +431,32 @@ function ComparisonView({ folder, comparison, onRefresh }) {
         if (d.ok) setTimeout(() => { setUpdateResult(null); onRefresh?.(); }, 2000);
     };
 
+    const handleSaveTransit = async (pi) => {
+        const tp = transitPorts[pi];
+        if (!tp.harbour?.trim()) return;
+        setUpdating(true); setUpdateResult(null);
+        const payload = { Routing: { __transit_ports: [tp] } };
+        const d = await POST(`/api/import/update/${folder}?local_only=true`, { fields: payload });
+        setUpdating(false);
+        setUpdateResult(d.ok ? "success" : "failed");
+        if (d.ok) {
+            setTransitPorts(prev => prev.filter((_, i) => i !== pi));
+            setTimeout(() => { setUpdateResult(null); onRefresh?.(); }, 2000);
+        } else {
+            setTimeout(() => setUpdateResult(null), 2000);
+        }
+    };
+
     const handleQueueAdd = async () => {
         const fields = buildPayload();
         await POST("/api/import/queue-add", { items: [{ folder, fields }] });
     };
 
     const { Parties, Carrier, Cargo, Compliance, Routing } = comparison || {};
+    const allMismatches = [...(Parties||[]), ...(Carrier||[]), ...(Compliance||[])].filter(f => f.status === "MISMATCH" || f.status === "ADDED").length +
+        [...(Cargo||[]), ...(Routing||[])].flatMap(c => c.fields||[]).filter(f => f.status === "MISMATCH" || f.status === "ADDED").length;
+    const allUpdating = [...(Parties||[]), ...(Carrier||[]), ...(Compliance||[])].filter(f => f.status === "UPDATING").length +
+        [...(Cargo||[]), ...(Routing||[])].flatMap(c => c.fields||[]).filter(f => f.status === "UPDATING").length;
 
     return (
         <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -397,7 +464,7 @@ function ComparisonView({ folder, comparison, onRefresh }) {
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", borderBottom: "1px solid #e3e6ee", background: "#f8fafc", flexShrink: 0 }}>
                 <span style={{ fontSize: 12, color: "#64748b", fontWeight: 600 }}>{totalChecked} selected</span>
                 <div style={{ flex: 1 }} />
-                {totalChecked > 0 && (
+                {totalChecked > 0 ? (
                     <>
                         <button onClick={handleUpdate} disabled={updating} style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#16a34a", color: "#fff", border: "none", borderRadius: 6, padding: "5px 14px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>
                             {updating ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
@@ -407,6 +474,21 @@ function ComparisonView({ folder, comparison, onRefresh }) {
                             <Plus size={12} /> Queue
                         </button>
                     </>
+                ) : allUpdating > 0 ? (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#fffbeb", color: "#d97706", border: "1px solid #fef3c7", borderRadius: 6, padding: "5px 14px", fontSize: 11, fontWeight: 700 }}>
+                        <Loader2 size={12} className="animate-spin" /> Updating in Background...
+                    </span>
+                ) : allMismatches === 0 ? (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#ecfdf5", color: "#059669", border: "1px solid #a7f3d0", borderRadius: 6, padding: "5px 14px", fontSize: 11, fontWeight: 700 }}>
+                        <CheckCircle size={12} /> Completed
+                    </span>
+                ) : (
+                    <button onClick={async () => {
+                        await POST(`/api/import/complete/${folder}`);
+                        onRefresh?.();
+                    }} style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#16a34a", color: "#fff", border: "none", borderRadius: 6, padding: "5px 14px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>
+                        <CheckCircle size={12} /> Mark as Completed
+                    </button>
                 )}
                 {updateResult === "success" && <span style={{ fontSize: 11, fontWeight: 700, color: "#16a34a", display: "flex", alignItems: "center", gap: 4 }}><CheckCircle size={12} /> Updated</span>}
                 {updateResult === "failed" && <span style={{ fontSize: 11, fontWeight: 700, color: "#dc2626", display: "flex", alignItems: "center", gap: 4 }}><XCircle size={12} /> Failed</span>}
@@ -415,10 +497,10 @@ function ComparisonView({ folder, comparison, onRefresh }) {
             {/* Sections */}
             <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>
                 {Parties?.length > 0 && <FlatSection title="Parties" fields={Parties} tab="Parties" checkedMap={checkedMap} onCheck={handleCheck} onCheckAll={handleCheckAll} editVals={editVals} onEdit={handleEdit} editingSection={editingSection} onToggleEdit={toggleEdit} />}
-                {Carrier?.length > 0 && <FlatSection title="Carrier" fields={Carrier} tab="Carrier" checkedMap={checkedMap} onCheck={handleCheck} onCheckAll={handleCheckAll} editVals={editVals} onEdit={handleEdit} editingSection={editingSection} onToggleEdit={toggleEdit} />}
+                {Carrier?.length > 0 && <FlatSection title="Carrier" fields={comparison?.is_direct ? Carrier.filter(f => f.field !== 'HBL_Number' && f.field !== 'HBL_Type') : Carrier} tab="Carrier" checkedMap={checkedMap} onCheck={handleCheck} onCheckAll={handleCheckAll} editVals={editVals} onEdit={handleEdit} editingSection={editingSection} onToggleEdit={toggleEdit} />}
                 {Cargo?.length > 0 && <ContainerSection title="Cargo" containers={Cargo} tab="Cargo" checkedMap={checkedMap} onCheck={handleCheck} onCheckAll={handleCheckAll} editVals={editVals} onEdit={handleEdit} editingSection={editingSection} onToggleEdit={toggleEdit} />}
                 {Compliance?.length > 0 && <FlatSection title="Compliance" fields={Compliance} tab="Compliance" checkedMap={checkedMap} onCheck={handleCheck} onCheckAll={handleCheckAll} editVals={editVals} onEdit={handleEdit} editingSection={editingSection} onToggleEdit={toggleEdit} />}
-                {Routing?.length > 0 && <ContainerSection title="Routing" containers={Routing} tab="Routing" checkedMap={checkedMap} onCheck={handleCheck} onCheckAll={handleCheckAll} editVals={editVals} onEdit={handleEdit} editingSection={editingSection} onToggleEdit={toggleEdit} allowAddTransit={true} transitPorts={transitPorts} onAddTransit={addTransit} onRemoveTransit={removeTransit} onEditTransit={editTransit} />}
+                {Routing?.length > 0 && <ContainerSection title="Routing" containers={Routing} tab="Routing" checkedMap={checkedMap} onCheck={handleCheck} onCheckAll={handleCheckAll} editVals={editVals} onEdit={handleEdit} editingSection={editingSection} onToggleEdit={toggleEdit} allowAddTransit={true} transitPorts={transitPorts} onAddTransit={addTransit} onRemoveTransit={removeTransit} onEditTransit={editTransit} onSaveTransit={handleSaveTransit} />}
                 {(!Parties?.length && !Carrier?.length && !Cargo?.length && !Compliance?.length && !Routing?.length) && (
                     <div style={{ textAlign: "center", padding: 40, color: "#94a3b8", fontSize: 13 }}>No comparison data available.</div>
                 )}
@@ -449,19 +531,14 @@ function JsonPreview({ folder, pdfName }) {
 
     useEffect(() => {
         setLoading(true);
-        // Fetch list of JSON files for this folder
-        API(`/api/shipments/${folder}/json-files`).then(d => {
-            if (d.ok) setAllFiles(d.files || []);
-        });
-
-        // Try to match PDF name to JSON
+        // We don't have an endpoint for json-files, so just use the PDF name mapping directly
         const stem = (pdfName || "").replace(/\.pdf$/i, "").toUpperCase();
         let docType = stem;
         if (stem.includes("HBL") || stem.startsWith("HBL")) docType = "HBL";
         else if (stem.includes("MBL") || stem.startsWith("MBL")) docType = "MBL";
 
-        API(`/api/shipments/${folder}/extracted-json/${docType}`).then(d => {
-            if (d.ok) { setJsonData(d.data); setJsonFile(d.filename); setSelectedFile(d.filename); }
+        API(`/api/shipments/${folder}/json/${docType}.json`).then(d => {
+            if (d.ok) { setJsonData(d.data); setJsonFile(`${docType}.json`); setSelectedFile(`${docType}.json`); }
             else setJsonData(null);
             setLoading(false);
         }).catch(() => { setJsonData(null); setLoading(false); });
@@ -470,9 +547,8 @@ function JsonPreview({ folder, pdfName }) {
     const loadFile = (fname) => {
         setSelectedFile(fname);
         setLoading(true);
-        const stem = fname.replace(/\.json$/i, "");
-        API(`/api/shipments/${folder}/extracted-json/${stem}`).then(d => {
-            if (d.ok) { setJsonData(d.data); setJsonFile(d.filename); }
+        API(`/api/shipments/${folder}/json/${fname}`).then(d => {
+            if (d.ok) { setJsonData(d.data); setJsonFile(fname); }
             else setJsonData(null);
             setLoading(false);
         });
@@ -497,9 +573,100 @@ function JsonPreview({ folder, pdfName }) {
             {/* JSON content */}
             <div style={{ flex: 1, overflow: "auto", padding: 12 }}>
                 {jsonData ? (
-                    <pre style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: "#374151", whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: 1.5, margin: 0 }}>
-                        {JSON.stringify(jsonData, null, 2)}
-                    </pre>
+                    <div style={{ display: "flex", flexDirection: "column" }}>
+                        <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+                            <span style={{ background: (jsonData.document_type || "").toUpperCase().includes("MASTER") ? "#fffbeb" : "#eff6ff", color: (jsonData.document_type || "").toUpperCase().includes("MASTER") ? "#d97706" : "#2563eb", border: "1px solid " + ((jsonData.document_type || "").toUpperCase().includes("MASTER") ? "#fef3c7" : "#dbeafe"), padding: "4px 12px", borderRadius: 6, fontSize: 11, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>
+                                {(jsonData.document_type || "").toUpperCase()}
+                            </span>
+                            {jsonData.is_direct && (
+                                <span style={{ background: "#ecfdf5", color: "#10b981", border: "1px solid #a7f3d0", padding: "4px 12px", borderRadius: 6, fontSize: 11, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>
+                                    DIRECT FILE
+                                </span>
+                            )}
+                        </div>
+                        {jsonData.reference_number && (
+                            <div style={{ display: "flex", padding: "8px 0", borderBottom: "1px solid #f1f5f9" }}>
+                                <span style={{ width: "36%", fontSize: 10, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase" }}>Reference</span>
+                                <span style={{ flex: 1, fontSize: 12, fontWeight: 700, color: "#4f46e5", fontFamily: "'DM Mono', monospace" }}>{jsonData.reference_number}</span>
+                            </div>
+                        )}
+                        {["shipper", "consignee", "notify", "carrier_name"].map(k => jsonData[k] !== undefined && (
+                            <div key={k} style={{ display: "flex", padding: "8px 0", borderBottom: "1px solid #f1f5f9" }}>
+                                <span style={{ width: "36%", fontSize: 10, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase" }}>{k.replace(/_/g, " ")}</span>
+                                <span style={{ flex: 1, fontSize: 12, fontWeight: 600, fontFamily: "'DM Mono', monospace", color: !jsonData[k] ? "#94a3b8" : "#1e293b", fontStyle: !jsonData[k] ? "italic" : "normal" }}>{jsonData[k] || "null"}</span>
+                            </div>
+                        ))}
+                        
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "24px 0 12px" }}>
+                            <span style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".15em", color: "#94a3b8" }}>Route</span>
+                            <div style={{ flex: 1, height: 1, background: "#e2e8f0" }} />
+                        </div>
+                        <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden", marginBottom: 12 }}>
+                            <div style={{ padding: "10px 14px" }}>
+                                {["vessel", "voyage", "port_of_loading", "port_of_discharge"].map(k => jsonData[k] !== undefined && (
+                                    <div key={k} style={{ display: "flex", padding: "8px 0", borderBottom: "1px solid #f1f5f9" }}>
+                                        <span style={{ width: "36%", fontSize: 10, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase" }}>{k.replace(/_/g, " ")}</span>
+                                        <span style={{ flex: 1, fontSize: 12, fontWeight: 600, fontFamily: "'DM Mono', monospace" }}>{jsonData[k] || "--"}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* ALL OTHER FIELDS */}
+                        {(() => {
+                            const handled = ["document_type", "document_title", "skip", "original_filename", "reference_number", "shipper", "consignee", "notify", "carrier_name", "vessel", "voyage", "port_of_loading", "port_of_discharge", "containers"];
+                            const otherKeys = Object.keys(jsonData).filter(k => !handled.includes(k) && typeof jsonData[k] !== "object");
+                            if (otherKeys.length === 0) return null;
+                            return (
+                                <>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "24px 0 12px" }}>
+                                        <span style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".15em", color: "#94a3b8" }}>Other Fields</span>
+                                        <div style={{ flex: 1, height: 1, background: "#e2e8f0" }} />
+                                    </div>
+                                    <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden", marginBottom: 12 }}>
+                                        <div style={{ padding: "10px 14px" }}>
+                                            {otherKeys.map(k => (
+                                                <div key={k} style={{ display: "flex", padding: "8px 0", borderBottom: "1px solid #f1f5f9" }}>
+                                                    <span style={{ width: "36%", fontSize: 10, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase" }}>{k.replace(/_/g, " ")}</span>
+                                                    <span style={{ flex: 1, fontSize: 12, fontWeight: 600, fontFamily: "'DM Mono', monospace", wordBreak: "break-word" }}>{jsonData[k] || "--"}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </>
+                            );
+                        })()}
+
+                        {jsonData.containers?.length > 0 && (
+                            <>
+                                <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "24px 0 12px" }}>
+                                    <span style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".15em", color: "#94a3b8" }}>Containers ({jsonData.containers.length})</span>
+                                    <div style={{ flex: 1, height: 1, background: "#e2e8f0" }} />
+                                </div>
+                                {jsonData.containers.map((c, i) => (
+                                    <div key={i} style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden", marginBottom: 12 }}>
+                                        <div style={{ padding: "10px 14px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                            <span style={{ fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 13 }}>{c.container_no || `Container ${i + 1}`}</span>
+                                            {c.container_type && <span style={{ background: "#eef2ff", color: "#4f46e5", border: "1px solid #c7d2fe", padding: "4px 10px", borderRadius: 99, fontSize: 9, fontWeight: 700, textTransform: "uppercase" }}>{c.container_type}</span>}
+                                        </div>
+                                        <div style={{ padding: "10px 14px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                                            {[
+                                                { label: "Qty", val: c.package_qty },
+                                                { label: "Type", val: c.package_type },
+                                                { label: "Weight", val: c.gross_weight },
+                                                { label: "Volume", val: c.measurement }
+                                            ].map(f => (
+                                                <div key={f.label} style={{ display: "flex", padding: "4px 0" }}>
+                                                    <span style={{ width: "45%", fontSize: 10, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase" }}>{f.label}</span>
+                                                    <span style={{ flex: 1, fontSize: 12, fontWeight: 600, fontFamily: "'DM Mono', monospace" }}>{f.val || "--"}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                            </>
+                        )}
+                    </div>
                 ) : (
                     <div style={{ textAlign: "center", padding: 20, color: "#94a3b8", fontSize: 12 }}>
                         No extracted JSON found for this document.
@@ -579,6 +746,7 @@ export default function ShipmentsPage() {
                 if (filter === "pending") return s.queue_status === "pending";
                 if (filter === "scraped") return s.queue_status === "scraped" || s.queue_status === "compared";
                 if (filter === "compared") return s.queue_status === "compared" || s.has_hbl || s.has_mbl;
+                if (filter === "update_queue") return s.queue_status === "queued_update" || s.queue_status === "processing_update";
                 if (filter === "completed") return s.queue_status === "updated" || s.queue_status === "done";
                 return true;
             });
@@ -612,7 +780,7 @@ export default function ShipmentsPage() {
                         </button>
                         {filterOpen && (
                             <div style={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, background: "#fff", border: "1px solid #e3e6ee", borderRadius: 8, boxShadow: "0 8px 24px rgba(0,0,0,.12)", zIndex: 20 }}>
-                                {FILTERS.map(f => <button key={f.key} onClick={() => { setFilter(f.key); setFilterOpen(false); }} style={{ width: "100%", textAlign: "left", padding: "8px 12px", fontSize: 11, fontWeight: filter === f.key ? 700 : 500, color: filter === f.key ? "#2563eb" : "#374151", background: "none", border: "none", cursor: "pointer" }}>{f.label}</button>)}
+                                {FILTERS.map(f => <button key={f.key} onClick={() => { setFilter(f.key); setFilterOpen(false); setSelected(null); setActiveFile(null); }} style={{ width: "100%", textAlign: "left", padding: "8px 12px", fontSize: 11, fontWeight: filter === f.key ? 700 : 500, color: filter === f.key ? "#2563eb" : "#374151", background: "none", border: "none", cursor: "pointer" }}>{f.label}</button>)}
                             </div>
                         )}
                     </div>
@@ -629,7 +797,7 @@ export default function ShipmentsPage() {
                     {browserStatus === "running" ? (
                         <button onClick={() => POST("/api/jordex/close").then(() => setBrowserStatus("idle"))} style={{ fontSize: 10, color: "#dc2626", fontWeight: 700, background: "none", border: "none", cursor: "pointer" }}>Close</button>
                     ) : (
-                        <button onClick={() => POST("/api/jordex/start").then(() => setBrowserStatus("running"))} style={{ fontSize: 10, color: "#2563eb", fontWeight: 700, background: "none", border: "none", cursor: "pointer" }}>Open</button>
+                        <button onClick={() => POST("/api/jordex/start", {}).then(() => setBrowserStatus("running"))} style={{ fontSize: 10, color: "#2563eb", fontWeight: 700, background: "none", border: "none", cursor: "pointer" }}>Open</button>
                     )}
                 </div>
                 {/* OI list */}
@@ -701,12 +869,44 @@ export default function ShipmentsPage() {
 
             {/* ── Right panel ── */}
             <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "#fff" }}>
-                {!selected && !activeFile && (
+                {filter === "update_queue" && !selected && !activeFile ? (
+                    <div style={{ padding: 40, overflowY: "auto", height: "100%" }}>
+                        <h2 style={{ fontSize: 18, marginBottom: 20, color: "#1e293b", display: "flex", alignItems: "center", gap: 10 }}>
+                            <Save size={20} style={{ color: "#7c3aed" }} /> Update Queue
+                        </h2>
+                        {filtered.length === 0 ? (
+                            <div style={{ color: "#64748b", fontSize: 13 }}>The update queue is currently empty.</div>
+                        ) : (
+                            <div style={{ background: "#f8fafc", borderRadius: 12, border: "1px solid #e3e6ee", overflow: "hidden" }}>
+                                {filtered.map((s, idx) => (
+                                    <div key={s.folder} style={{ 
+                                        padding: "12px 16px", 
+                                        borderBottom: idx < filtered.length - 1 ? "1px solid #e3e6ee" : "none",
+                                        display: "flex", alignItems: "center", gap: 16
+                                    }}>
+                                        <span style={{ fontSize: 14, fontWeight: 700, color: "#94a3b8", width: 24 }}>{idx + 1}.</span>
+                                        <div>
+                                            <div style={{ fontSize: 14, fontWeight: 700, color: "#1e293b", fontFamily: "'DM Mono',monospace" }}>{s.folder}</div>
+                                            <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>{s.subject}</div>
+                                        </div>
+                                        <div style={{ flex: 1 }} />
+                                        <StatusBadge status={s.queue_status} />
+                                        <button 
+                                            onClick={() => setSelectedOI(s.folder)}
+                                            style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#fff", border: "1px solid #e3e6ee", padding: "6px 12px", borderRadius: 6, fontSize: 11, fontWeight: 600, color: "#64748b", cursor: "pointer" }}>
+                                            View <ChevronRight size={12} />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                ) : !selected && !activeFile ? (
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", color: "#94a3b8" }}>
                         <Ship size={36} style={{ marginBottom: 8, opacity: 0.3 }} />
                         <span style={{ fontSize: 13 }}>Select a shipment to view comparison</span>
                     </div>
-                )}
+                ) : null}
 
                 {/* FILE PREVIEW MODE — PDF/Image left + Extracted JSON right */}
                 {activeFile && (() => {

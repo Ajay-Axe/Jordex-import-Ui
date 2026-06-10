@@ -107,36 +107,48 @@ export default function Dashboard() {
     const [workerOn, setWorkerOn] = useState(false);
     const [workerLoading, setWorkerLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
+    const [showCostMgmt, setShowCostMgmt] = useState(false);
+    const [showPasswordPrompt, setShowPasswordPrompt] = useState(false);
+    const [passwordInput, setPasswordInput] = useState("");
+    const [passwordError, setPasswordError] = useState(false);
     const pollRef = useRef(null);
 
     const refresh = useCallback(async (silent = false) => {
         if (!silent) setRefreshing(true);
         try {
             const [s, l, q, w, jx, llm, trk] = await Promise.all([
-                API("/api/dashboard/full-stats").catch(() => ({})),
-                API("/api/dashboard/logs?limit=40").catch(() => ({})),
+                API("/api/dashboard/chart-data").catch(() => ({})),
+                API("/api/dashboard/logs?limit=1000").catch(() => ({})),
                 API("/api/queue").catch(() => ({})),
                 API("/api/worker/status").catch(() => ({})),
                 API("/api/jordex/status").catch(() => ({})),
                 API("/api/dashboard/llm-usage").catch(() => ({})),
                 API("/api/dashboard/tracking-stats").catch(() => ({})),
             ]);
-            if (s.ok) setStats(s.stats || {});
+            if (s.ok) {
+                // Update stats state with the new chart-data counts format
+                setStats({
+                    total_processed: s.counts?.total ?? 0,
+                    completed: s.counts?.done ?? 0,
+                    compared: s.counts?.extracted ?? 0,
+                    pending_scrape: s.counts?.pending ?? 0,
+                });
+            }
             if (l.ok) {
-                setLogs(l.logs || []);
+                setLogs((l.logs || []).slice(0, 40));
                 const counts = {};
                 (l.logs || []).forEach((log) => {
                     const d = (log.timestamp || "").slice(0, 10);
                     if (!d) return;
                     if (!counts[d]) counts[d] = { date: d.slice(5), scraped: 0, completed: 0, errors: 0 };
-                    if (["IMPORT", "SCRAPE"].includes(log.tag)) counts[d].scraped++;
-                    if (["DONE", "UPDATE"].includes(log.tag)) counts[d].completed++;
-                    if (log.tag === "ERROR") counts[d].errors++;
+                    if (["IMPORT", "SCRAPE"].includes(log.action)) counts[d].scraped++;
+                    if (["DONE", "UPDATE"].includes(log.action)) counts[d].completed++;
+                    if (log.action === "ERROR") counts[d].errors++;
                 });
                 setChartData(Object.values(counts).sort((a, b) => a.date.localeCompare(b.date)).slice(-14));
             }
             if (q.ok) setQueue((q.queue || []).filter(i => i.status === "pending").slice(0, 8));
-            if (w.ok) { setWorkerStatus(w); setWorkerOn(w.running || w.status === "running"); }
+            if (w.ok) { setWorkerStatus(w); setWorkerOn((w.running || w.status === "running") && w.mode !== "stopping" && w.mode !== "stopped"); }
             if (jx.ok) setJordexStatus(jx);
             if (llm.ok) setLlmUsage(llm);
             if (trk.ok) setTrackingStats(trk);
@@ -148,8 +160,8 @@ export default function Dashboard() {
     const toggleWorker = async () => {
         setWorkerLoading(true);
         try {
-            if (workerOn) { await POST("/api/worker/stop"); setWorkerOn(false); }
-            else { await POST("/api/worker/start"); setWorkerOn(true); }
+            if (workerOn) { await POST("/api/worker/mode", { mode: "manual" }); setWorkerOn(false); }
+            else { await POST("/api/worker/mode", { mode: "auto" }); setWorkerOn(true); }
             await refresh(true);
         } finally { setWorkerLoading(false); }
     };
@@ -231,7 +243,26 @@ table { border-collapse: collapse; width: 100%; }
                 </div>
 
                 {/* ROW 3 — LLM + Tracking */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 20 }}>
+                {!showCostMgmt ? (
+                    <div style={{ display: "flex", justifyContent: "center", marginBottom: 20 }}>
+                        <button
+                            onClick={() => {
+                                setShowPasswordPrompt(true);
+                                setPasswordInput("");
+                                setPasswordError(false);
+                            }}
+                            style={{ background: "#1a1d26", color: "#fff", border: "none", borderRadius: 8, padding: "10px 24px", fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}
+                        >
+                            <IndianRupee size={16} /> Cost Management
+                        </button>
+                    </div>
+                ) : (
+                    <div style={{ marginBottom: 20 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                            <span style={{ fontSize: 15, fontWeight: 800, color: "#1a1d26" }}>Cost Management & Tracking</span>
+                            <button onClick={() => setShowCostMgmt(false)} style={{ background: "#fef2f2", color: "#dc2626", border: "none", borderRadius: 6, padding: "6px 14px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>Close</button>
+                        </div>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
                     {/* LLM Calls with real INR cost */}
                     <Card>
                         <CardHeader title="LLM Calls" actions={llmUsage && <div style={{ display: "flex", alignItems: "center", gap: 4, padding: "3px 10px", borderRadius: 20, background: "#f5f3ff", fontSize: 11, fontWeight: 700, color: "#7c3aed" }}><IndianRupee size={11} />{llmUsage.total_cost_inr?.toFixed(2) || "0.00"}</div>} />
@@ -253,11 +284,8 @@ table { border-collapse: collapse; width: 100%; }
                                                 <span style={{ color: "#6b7084" }}>{row.label}</span>
                                                 <span style={{ fontWeight: 700, fontFamily: "'DM Mono',monospace", color: "#7c3aed" }}>{row.count} calls</span>
                                             </div>
-                                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, marginBottom: 3 }}>
-                                                <span style={{ color: "#9da3b4" }}>{(row.input_tokens / 1000).toFixed(0)}k in / {(row.output_tokens / 1000).toFixed(0)}k out</span>
-                                            </div>
                                             <div style={{ height: 4, background: "#f3f4f8", borderRadius: 10, overflow: "hidden" }}>
-                                                <div style={{ height: "100%", borderRadius: 10, background: "#7c3aed", width: Math.min(100, llmUsage?.total_calls ? (row.count / llmUsage.total_calls * 100) : 0) + "%", transition: "width .6s ease" }} />
+                                                <div style={{ height: "100%", borderRadius: 10, background: "#7c3aed", width: Math.min(100, row.count > 0 ? Math.max(20, (row.count / Math.max(llmUsage?.total_calls || 1, 1)) * 100) : 0) + "%", transition: "width .6s ease" }} />
                                             </div>
                                         </div>
                                     ))}
@@ -294,7 +322,9 @@ table { border-collapse: collapse; width: 100%; }
                             </div>
                         </div>
                     </Card>
-                </div>
+                        </div>
+                    </div>
+                )}
 
                 {/* ROW 4 — Pending Queue */}
                 <Card style={{ marginBottom: 20 }}>
@@ -340,6 +370,61 @@ table { border-collapse: collapse; width: 100%; }
                     </div>
                 </Card>
             </div>
+            
+            {/* Password Prompt Modal */}
+            {showPasswordPrompt && (
+                <div style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999 }}>
+                    <div style={{ background: "#fff", padding: 24, borderRadius: 16, width: 320, boxShadow: "0 10px 25px rgba(0,0,0,0.1)", animation: "fadeUp 0.2s ease" }}>
+                        <div style={{ fontSize: 16, fontWeight: 800, marginBottom: 8, color: "#1a1d26" }}>Admin Verification</div>
+                        <div style={{ fontSize: 13, color: "#6b7084", marginBottom: 20 }}>Enter password to view cost management</div>
+                        <input 
+                            type="password" 
+                            autoFocus
+                            placeholder="Password"
+                            value={passwordInput}
+                            onChange={(e) => {
+                                setPasswordInput(e.target.value);
+                                setPasswordError(false);
+                            }}
+                            onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                    if (passwordInput === "admin123") {
+                                        setShowPasswordPrompt(false);
+                                        setShowCostMgmt(true);
+                                    } else {
+                                        setPasswordError(true);
+                                    }
+                                }
+                            }}
+                            style={{ width: "100%", padding: "10px 14px", borderRadius: 8, border: "1px solid " + (passwordError ? "#ef4444" : "#e3e6ee"), marginBottom: 6, fontSize: 14, outline: "none" }}
+                        />
+                        {passwordError && <div style={{ color: "#ef4444", fontSize: 11, marginBottom: 14 }}>Incorrect password. Please try again.</div>}
+                        {!passwordError && <div style={{ height: 14, marginBottom: 14 }}></div>}
+                        
+                        <div style={{ display: "flex", gap: 10 }}>
+                            <button 
+                                onClick={() => setShowPasswordPrompt(false)}
+                                style={{ flex: 1, padding: "10px", background: "#f3f4f8", border: "none", borderRadius: 8, color: "#6b7084", fontWeight: 700, cursor: "pointer" }}
+                            >
+                                Cancel
+                            </button>
+                            <button 
+                                onClick={() => {
+                                    if (passwordInput === "admin123") {
+                                        setShowPasswordPrompt(false);
+                                        setShowCostMgmt(true);
+                                    } else {
+                                        setPasswordError(true);
+                                    }
+                                }}
+                                style={{ flex: 1, padding: "10px", background: "#4F46E5", border: "none", borderRadius: 8, color: "#fff", fontWeight: 700, cursor: "pointer" }}
+                            >
+                                Verify
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
